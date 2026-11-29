@@ -4,9 +4,13 @@ Leest een Alfen laadpaal (ACE / Eve Pro-line) uit via Modbus TCP en stuurt de la
 
 ## Actueel vermogen
 
-`measure_power` is de som van de drie fasen. Per fase leest de app het werkelijke vermogen
-(registers 338-343). Geeft de laadpaal daar 0 of NaN terwijl er stroom loopt, dan wordt het
-vermogen berekend uit spanning × stroom × arbeidsfactor (registers 306-333).
+`measure_power` komt uit het register *Real Power Sum* (344): dat meet de laadpaal zelf,
+inclusief arbeidsfactor. Geeft 344 0 of NaN terwijl er stroom loopt, dan is het de som
+van de fasen: per fase het werkelijke vermogen (338-343) of, als dat 0/NaN is,
+spanning × stroom × arbeidsfactor (306-333).
+
+Bij een Eve Single S-line geven 338-343 altijd NaN en is 344 wel gevuld.
+`node tools/probe.js <ip>` toont welke registers jouw paal vult.
 
 ## Voorbereiding laadpaal
 
