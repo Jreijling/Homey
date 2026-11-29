@@ -74,6 +74,32 @@ function phasePower({ power, voltage, current, powerFactor }) {
   return voltage * current * pf;
 }
 
+/**
+ * Total real power in W. The Real Power Sum register (344) is measured by the
+ * charger and also accounts for the power factor, so it is preferred. Some
+ * firmware leaves it 0 or NaN while current flows; then sum the phases.
+ */
+function sumPower(registerTotal, phases) {
+  const phaseSum = phases.reduce((sum, p) => sum + p.power, 0);
+  const idle     = phases.every(p => p.current === null || Math.abs(p.current) < MIN_ACTIVE_CURRENT);
+
+  if (registerTotal !== null && (Math.abs(registerTotal) >= 1 || idle)) return registerTotal;
+  return phaseSum;
+}
+
+/**
+ * When the per-phase powers had to be estimated (V × I) but the total comes
+ * from register 344, scale them so the phases add up to that total.
+ */
+function scalePhases(phases, totalPower) {
+  const phaseSum = phases.reduce((sum, p) => sum + p.power, 0);
+  const measured = phases.every(p => p.measured);
+  if (measured || phaseSum <= 0 || Math.abs(totalPower - phaseSum) < 1) return phases;
+
+  const factor = totalPower / phaseSum;
+  return phases.map(p => ({ ...p, power: p.power * factor }));
+}
+
 // ─── Block parsers ───────────────────────────────────────────────────────────
 
 /** Parses holding registers 300-377 (energy meter). */
@@ -89,17 +115,19 @@ function parseMeter(regs) {
       powerFactor: f32(328 + n * 2),
       power:       f32(338 + n * 2),
     };
-    return { ...phase, power: phasePower(phase) };
+    const power = phasePower(phase);
+    return { ...phase, power, measured: power === phase.power };
   });
 
-  const energyWh = f64(374);
-  const state    = regs[at(300)];
+  const totalPower = sumPower(f32(344), phases);
+  const energyWh   = f64(374);
+  const state      = regs[at(300)];
 
   return {
     // bit 0 = initialised, bit 1 = updated, bit 3 = error
     meterActive: (state & 0x03) !== 0 && (state & 0x08) === 0,
-    phases,
-    totalPower:  phases.reduce((sum, p) => sum + p.power, 0),
+    phases:      scalePhases(phases, totalPower),
+    totalPower,
     energyKwh:   energyWh !== null ? energyWh / 1000 : null,
   };
 }
@@ -144,6 +172,7 @@ module.exports = {
   toFloat64,
   fromFloat32,
   phasePower,
+  sumPower,
   parseMeter,
   parseSocket,
   mode3Status,
